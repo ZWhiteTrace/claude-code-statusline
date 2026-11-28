@@ -320,6 +320,30 @@ elif [ "$CTX_SIZE" -ge 200000 ]; then CTX_LABEL="200K"
 else CTX_LABEL="$(( CTX_SIZE / 1000 ))K"
 fi
 
+# === Context colour ===
+# The percentage alone turns yellow at half the window — 500K on a 1M window,
+# long after every turn has started re-reading more context than a fresh session
+# would carry. So the absolute size counts as well: 300K is where handing off to
+# a new session starts to pay, 500K where it clearly does. The more severe of
+# the two rules wins. ↻ marks the absolute rule only: on a small window a high
+# percentage means compaction is near, not that the session has grown too long.
+CTX_USED=$(( CTX_PCT * CTX_SIZE / 100 ))
+CTX_SEVERITY=0; CTX_MARK=""
+[ "$CTX_PCT" -ge 50 ] && CTX_SEVERITY=1
+[ "$CTX_PCT" -ge 80 ] && CTX_SEVERITY=2
+if [ "$CTX_USED" -ge 500000 ]; then
+  CTX_SEVERITY=2; CTX_MARK="↻"
+elif [ "$CTX_USED" -ge 300000 ]; then
+  [ "$CTX_SEVERITY" -lt 1 ] && CTX_SEVERITY=1
+  CTX_MARK="↻"
+fi
+case $CTX_SEVERITY in
+  2) CTX_COLOR=$RED ;;
+  1) CTX_COLOR=$YLW ;;
+  *) CTX_COLOR=$GRN ;;
+esac
+CTX_SEG="${CTX_COLOR}${CTX_PCT}%${CTX_MARK}${RST}"
+
 # === Cache hit rate ===
 # Fallback: derived from the LAST response only, and it counts subagent traffic
 # the same as main-conversation traffic.
@@ -546,9 +570,9 @@ build_l1() {
 
   [ -n "$loc" ] && L="${L} ${loc}"
   if [ $ctx_verbose -eq 1 ]; then
-    L="${L} │ Ctx: $(cpct "$CTX_PCT") $(bar "$CTX_PCT")/${CTX_LABEL}"
+    L="${L} │ Ctx: ${CTX_SEG} $(bar "$CTX_PCT")/${CTX_LABEL}"
   else
-    L="${L} │ $(cpct "$CTX_PCT")$(bar "$CTX_PCT")"
+    L="${L} │ ${CTX_SEG}$(bar "$CTX_PCT")"
   fi
   echo "$L"
 }

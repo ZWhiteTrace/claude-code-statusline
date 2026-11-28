@@ -728,6 +728,26 @@ out=$( cd "$REPO_CWD" || exit 1; STATUSLINE_USAGE_FILE="$DIR/no-such-usage-file"
 printf '%s\n' "$out"
 assert "user real settings" "$out" 70
 
+echo "############ Ctx 顏色：百分比與絕對大小取嚴重的那個 ############"
+# Colours are asserted as the escape bytes in front of the number, so a rule
+# that picks the wrong colour fails even when the text is unchanged.
+C_GRN=$'\033[32m'; C_YLW=$'\033[33m'; C_RED=$'\033[31m'
+ctx_at() { mut ".context_window.context_window_size = $1 | .context_window.used_percentage = $2"; }
+_ctx1() { render "$(ctx_at "$1" "$2")" "${3:-132}" | sed -n 1p; }
+_expect "1M 29%（290K）→ 綠、無標記"      "$(_ctx1 1000000 29)" "${C_GRN}29%" "!↻"
+_expect "1M 30%（300K 邊界）→ 黃 ↻"       "$(_ctx1 1000000 30)" "${C_YLW}30%↻"
+_expect "1M 49%（490K）→ 黃 ↻"            "$(_ctx1 1000000 49)" "${C_YLW}49%↻"
+_expect "1M 50%（500K 邊界）→ 紅 ↻"       "$(_ctx1 1000000 50)" "${C_RED}50%↻"
+_expect "1M 95% → 紅 ↻"                   "$(_ctx1 1000000 95)" "${C_RED}95%↻"
+_expect "200K 49% → 綠、無標記"           "$(_ctx1 200000 49)"  "${C_GRN}49%" "!↻"
+_expect "200K 50%（百分比邊界）→ 黃、無標記" "$(_ctx1 200000 50)" "${C_YLW}50%" "!↻"
+_expect "200K 79% → 黃、無標記"           "$(_ctx1 200000 79)"  "${C_YLW}79%" "!↻"
+_expect "200K 80%（百分比邊界）→ 紅、無標記" "$(_ctx1 200000 80)" "${C_RED}80%" "!↻"
+_expect "1M 0% → 綠、無標記"              "$(_ctx1 1000000 0)"  "${C_GRN}0%" "!↻"
+_expect "窄版（無 Ctx: 標籤）仍帶 ↻"      "$(_ctx1 1000000 35 60)" "${C_YLW}35%↻" "!Ctx:"
+sweep "Ctx 30% 帶 ↻" "$(ctx_at 1000000 35)" 20 200
+sweep "Ctx 50% 帶 ↻" "$(ctx_at 1000000 62)" 20 200
+
 echo "############ 各情境 ############"
 check "cache COLD"            "$(mut '.prompt_cache.warm = false')" 132
 check "cache TTL=5m (吃 credits)" "$(mut '.prompt_cache.ttl = "5m"')" 132

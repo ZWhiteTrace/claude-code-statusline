@@ -95,6 +95,7 @@ Conditional fields appear only when they say something:
 | `200k+` | the last response exceeded 200k tokens — the long-context mode `/usage` attributes separately. **Not** a pricing tier: 4.6+ bill the whole 1M window at standard rates |
 | `⚡` | fast mode is on — **doubles the per-token price** on Opus 5 / 4.8 |
 | `·nothink` | extended thinking has been turned off |
+| `Ctx: 35%↻` yellow / red | the context is past 300K / 500K tokens, whatever share of the window that is — every turn re-reads all of it, so this is the point where finishing the task at hand and continuing in a fresh session costs less than staying. Without `↻`, yellow / red is the plain share of the window (50% / 80%): compaction is getting close |
 | `COLD` / red `5m` | the cache has expired / its TTL dropped to 5 minutes, which means usage credits are in play |
 | `miss:2(tools)` | cache misses, with the diagnosed cause (`tools`, `sysprompt`, `ttl5m`, `server`) |
 | `spend: 88%` | behind a Claude apps gateway with a spend limit |
