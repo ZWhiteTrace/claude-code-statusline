@@ -615,9 +615,16 @@ agyfile() {  # agyfile <file name> [jq mutation; $now is available] [age in seco
   printf '%s' "$USAGE_TMP/$1"
 }
 _al2() { ( AGY_FILE_UNDER_TEST=$1; CODEX_FILE_UNDER_TEST=${3:-}; USAGE_FILE_UNDER_TEST=${4:-}; render "${2:-$BASE}" "${5:-200}" ) | sed -n 2p | sed $'s/\x1b\\[[0-9;]*m//g'; }
+# A1–A3 assert groups, percentages and ages; the reset countdowns are A8's. They
+# are taken out of the line for those cases, which then don't depend on the second
+# the render lands in.
+_nocd() { sed -E 's/ ⟳[0-9a-z?]+//g'; }
 _acheck() {  # _acheck <name> <agy file> <expected substring, or !substring>...
-  local name=$1 file=$2 l2 want ok=1; shift 2
-  l2=$(_al2 "$file")
+  local name=$1 file=$2; shift 2
+  _acheck_line "$name" "$(_al2 "$file" | _nocd)" "$@"
+}
+_acheck_line() {  # _acheck_line <name> <line 2> <expected substring, or !substring>...
+  local name=$1 l2=$2 want ok=1; shift 2
   for want in "$@"; do
     if [[ "$want" == "!"* ]]; then [[ "$l2" == *"${want#!}"* ]] && ok=0
     else [[ "$l2" == *"$want"* ]] || ok=0; fi
@@ -648,7 +655,7 @@ _acheck "檔案時間在未來 → 不顯示" "$(agyfile future.json . -600)" "!
 _acheck "一個分組已重置 → 只留另一個" "$(agyfile one-reset.json '.quota["gemini-weekly"].reset_time = "2000-01-01T00:00:00Z"')" "agy: claude 0%" "!gemini" "!agy✗"
 _acheck "全部已重置 → 不顯示（不是格式壞掉）" "$(agyfile all-reset.json '.quota |= map_values(.reset_time = "2000-01-01T00:00:00Z")')" "!agy"
 # Each source carries its own age: fresh Codex figures must not hide that agy's are days old.
-out=$(_al2 "$(agyfile own-age.json . 259300)" "$BASE" "$(cxfile own-age-agy-cx.json)")
+out=$(_al2 "$(agyfile own-age.json . 259300)" "$BASE" "$(cxfile own-age-agy-cx.json)" | _nocd)
 if [[ "$out" == *"· 3 resets │ agy: gemini 1% · claude 0% (3d) │ \$1.23"* ]]; then echo "  PASS  年齡各自計算: $out"
 else echo "  *** FAIL  年齡沒有各自計算: $out"; FAIL=$((FAIL+1)); fi
 
@@ -721,6 +728,49 @@ chmod +x "$AGY_FAKE_BIN/agy"
 if [ ! -e "$USAGE_TMP/agy-control" ]; then echo "  *** FAIL  控制組：假的 agy 沒被叫到，這項測不到東西"; FAIL=$((FAIL+1))
 elif [ -e "$USAGE_TMP/agy-called" ]; then echo "  *** FAIL  statusline 呼叫了 agy"; FAIL=$((FAIL+1))
 else echo "  PASS  新的、舊的、壞的、沒有檔案，四種情況都沒有呼叫 agy"; fi
+
+echo "### A8: 重置倒數（從檔案裡的重置時間算，不是從檔案寫入時間） ###"
+# Every reset sits 30 seconds into its minute, so the countdown reads the same
+# whichever second the render lands in. The two groups reset at different times,
+# so a countdown taken from the wrong group shows.
+A8_RESETS='.quota["gemini-weekly"].reset_time = ($now + 190830 | todate) | .quota["3p-weekly"].reset_time = ($now + 2730 | todate)'
+_acheck_line "每個分組帶自己的倒數" "$(_al2 "$(agyfile a8-each.json "$A8_RESETS")")" \
+  "agy: gemini 1% ⟳2d5h · claude 0% ⟳45m │ \$1.23"
+_acheck_line "檔案三天前寫的 → 倒數照重置時間算，年齡標在最後" "$(_al2 "$(agyfile a8-old.json "$A8_RESETS" 259300)")" \
+  "agy: gemini 1% ⟳2d5h · claude 0% ⟳45m (3d) │ \$1.23"
+# A merged family shows the countdown of the group whose figure it shows: once
+# where that group resets later than the other, once where it resets earlier.
+_acheck_line "同一族合併 → 倒數跟著用量高的那組（它較晚重置）" \
+  "$(_al2 "$(agyfile a8-family-later.json "$A8_RESETS"' | .quota["gemini-pro-weekly"] = {remaining_fraction: 0.6, reset_time: ($now + 370830 | todate)}')")" \
+  "agy: gemini 40% ⟳4d7h · claude 0% ⟳45m"
+_acheck_line "同一族合併 → 倒數跟著用量高的那組（它較早重置）" \
+  "$(_al2 "$(agyfile a8-family-earlier.json "$A8_RESETS"' | .quota["gemini-pro-weekly"] = {remaining_fraction: 0.6, reset_time: ($now + 9030 | todate)}')")" \
+  "agy: gemini 40% ⟳2h30m · claude 0% ⟳45m"
+# Narrowing the pane: agy loses its countdowns first, then the rest of it, and
+# only then does anything else go. Widths are walked upwards, so the state
+# (0 no agy, 1 agy without countdowns, 2 with) may only ever rise.
+# The walk takes minutes and the countdowns tick down meanwhile, so it matches
+# their shape; the values are the cases above.
+A8_AGY=$(agyfile a8-ladder.json "$A8_RESETS" 259300)
+seen_plain=0 seen_timed=0 prev=0 bad=0
+for ((w = 20; w <= 200; w++)); do
+  l2=$(_al2 "$A8_AGY" "$SEVEN_ONLY_U" "$X4_CODEX" "$X4_USAGE" "$w")
+  if [[ "$l2" == *"agy: gemini 1% ⟳"?*" · claude 0% ⟳"?*" (3d) │"* ]]; then state=2; seen_timed=$((seen_timed + 1))
+  elif [[ "$l2" == *"agy: gemini 1% · claude 0% (3d) │"* ]]; then state=1; seen_plain=$((seen_plain + 1))
+  elif [[ "$l2" == *"agy"* ]]; then echo "  *** FAIL  @ COLUMNS=$w agy 的形狀不對 → $l2"; bad=1; break
+  else state=0; fi
+  if [ "$state" -gt 0 ] && [[ "$l2" != *"· 3 resets"* || "$l2" != *"7d: "*"⟳"* ]]; then
+    echo "  *** FAIL  @ COLUMNS=$w agy 還在、別的段落卻先被丟 → $l2"; bad=1; break
+  fi
+  if [ "$state" -lt "$prev" ]; then
+    echo "  *** FAIL  @ COLUMNS=$w 變寬了 agy 反而少了（$prev → $state）→ $l2"; bad=1; break
+  fi
+  prev=$state
+done
+if [ "$bad" = 1 ]; then FAIL=$((FAIL+1))
+elif [ "$seen_timed" -eq 0 ] || [ "$seen_plain" -eq 0 ]; then
+  echo "  *** FAIL  控制組：帶倒數的寬度 $seen_timed 個、不帶倒數的寬度 $seen_plain 個，至少要各有一個"; FAIL=$((FAIL+1))
+else echo "  PASS  先丟倒數、再丟 agy（帶倒數 $seen_timed 個寬度、不帶 $seen_plain 個寬度）"; fi
 
 echo "############ 使用者真實設定 ############"
 echo "### STATUSLINE_MAX_WIDTH=75 + SHORT_MODEL=1（settings.json 實際值） ###"
