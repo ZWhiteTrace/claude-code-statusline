@@ -782,21 +782,34 @@ echo "############ Ctx 顏色：百分比與絕對大小取嚴重的那個 #####
 # Colours are asserted as the escape bytes in front of the number, so a rule
 # that picks the wrong colour fails even when the text is unchanged.
 C_GRN=$'\033[32m'; C_YLW=$'\033[33m'; C_RED=$'\033[31m'
-ctx_at() { mut ".context_window.context_window_size = $1 | .context_window.used_percentage = $2"; }
-_ctx1() { render "$(ctx_at "$1" "$2")" "${3:-132}" | sed -n 1p; }
-_expect "1M 29%（290K）→ 綠、無標記"      "$(_ctx1 1000000 29)" "${C_GRN}29%" "!↻"
-_expect "1M 30%（300K 邊界）→ 黃 ↻"       "$(_ctx1 1000000 30)" "${C_YLW}30%↻"
-_expect "1M 49%（490K）→ 黃 ↻"            "$(_ctx1 1000000 49)" "${C_YLW}49%↻"
-_expect "1M 50%（500K 邊界）→ 紅 ↻"       "$(_ctx1 1000000 50)" "${C_RED}50%↻"
-_expect "1M 95% → 紅 ↻"                   "$(_ctx1 1000000 95)" "${C_RED}95%↻"
-_expect "200K 49% → 綠、無標記"           "$(_ctx1 200000 49)"  "${C_GRN}49%" "!↻"
-_expect "200K 50%（百分比邊界）→ 黃、無標記" "$(_ctx1 200000 50)" "${C_YLW}50%" "!↻"
-_expect "200K 79% → 黃、無標記"           "$(_ctx1 200000 79)"  "${C_YLW}79%" "!↻"
-_expect "200K 80%（百分比邊界）→ 紅、無標記" "$(_ctx1 200000 80)" "${C_RED}80%" "!↻"
-_expect "1M 0% → 綠、無標記"              "$(_ctx1 1000000 0)"  "${C_GRN}0%" "!↻"
-_expect "窄版（無 Ctx: 標籤）仍帶 ↻"      "$(_ctx1 1000000 35 60)" "${C_YLW}35%↻" "!Ctx:"
-sweep "Ctx 30% 帶 ↻" "$(ctx_at 1000000 35)" 20 200
-sweep "Ctx 50% 帶 ↻" "$(ctx_at 1000000 62)" 20 200
+# Since CC 2.1.336 used_percentage counts against the auto-compact window (about
+# 400K by default on a 1M model), so percentage and window no longer give the
+# size: every case sets the token count on its own, and the first one is the
+# shape measured on 2026-12-20, where percentage × window put a false ↻ on 142K.
+ctx_at() { mut ".context_window.context_window_size = $1 | .context_window.used_percentage = $2 | .context_window.total_input_tokens = $3"; }
+_ctx1() { render "$(ctx_at "$1" "$2" "$3")" "${4:-132}" | sed -n 1p; }
+_expect "實測：1M、35%、141,878 → 綠、無標記" "$(_ctx1 1000000 35 141878)" "${C_GRN}35%" "!↻"
+_expect "299,999、74% → 黃、無標記"        "$(_ctx1 1000000 74 299999)" "${C_YLW}74%" "!↻"
+_expect "300,000（邊界）、75% → 黃 ↻"      "$(_ctx1 1000000 75 300000)" "${C_YLW}75%↻"
+_expect "320,000、80%（百分比邊界）→ 紅 ↻" "$(_ctx1 1000000 80 320000)" "${C_RED}80%↻"
+_expect "壓縮設 1M：290,000、29% → 綠、無標記" "$(_ctx1 1000000 29 290000)" "${C_GRN}29%" "!↻"
+_expect "壓縮設 1M：499,999、49% → 黃 ↻"   "$(_ctx1 1000000 49 499999)" "${C_YLW}49%↻"
+_expect "壓縮設 1M：500,000（邊界）、50% → 紅 ↻" "$(_ctx1 1000000 50 500000)" "${C_RED}50%↻"
+_expect "200K 49%（98,000）→ 綠、無標記"   "$(_ctx1 200000 49 98000)"  "${C_GRN}49%" "!↻"
+_expect "200K 50%（百分比邊界）→ 黃、無標記" "$(_ctx1 200000 50 100000)" "${C_YLW}50%" "!↻"
+_expect "200K 79% → 黃、無標記"            "$(_ctx1 200000 79 158000)" "${C_YLW}79%" "!↻"
+_expect "200K 80%（百分比邊界）→ 紅、無標記" "$(_ctx1 200000 80 160000)" "${C_RED}80%" "!↻"
+_expect "0%、0 → 綠、無標記"               "$(_ctx1 1000000 0 0)"      "${C_GRN}0%" "!↻"
+_expect "沒有 total_input_tokens → 只看百分比" "$(render "$(mut '.context_window.used_percentage = 90 | del(.context_window.total_input_tokens)')" 132 | sed -n 1p)" "${C_RED}90%" "!↻" "Ctx: "
+_expect "total_input_tokens 不是整數 → 整行照畫、只看百分比" "$(render "$(mut '.context_window.used_percentage = 40 | .context_window.total_input_tokens = "4e5"')" 132 | sed -n 1p)" "${C_GRN}40%" "!↻" "Ctx: "
+_expect "窄版（無 Ctx: 標籤、無 token 數）仍帶 ↻" "$(_ctx1 1000000 75 300000 60)" "${C_YLW}75%↻" "!Ctx:" "!300K"
+echo "### Ctx 標籤是實際 token 數，不是視窗大小 ###"
+_expect "141,878 → 141K、不寫 /1M"  "$(_ctx1 1000000 35 141878)" " 141K" "!/1M" "!142K"
+_expect "999 → 999（不到 1K 照寫）" "$(_ctx1 1000000 0 999)"     " 999" "!0K"
+_expect "1,000 → 1K（邊界）"        "$(_ctx1 1000000 0 1000)"    " 1K"
+_expect "1,000,000 → 1000K"        "$(_ctx1 1000000 100 1000000)" " 1000K"
+sweep "Ctx 黃 ↻、350K" "$(ctx_at 1000000 75 350000)" 20 200
+sweep "Ctx 紅 ↻、最長的 1000K" "$(ctx_at 1000000 100 1000000)" 20 200
 
 echo "############ 各情境 ############"
 check "cache COLD"            "$(mut '.prompt_cache.warm = false')" 132

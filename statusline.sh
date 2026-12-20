@@ -17,7 +17,6 @@ AGENT=\(.agent.name // "")
 WORKTREE_NAME=\(.worktree.name // "")
 WORKTREE_BRANCH=\(.worktree.branch // "")
 CTX_PCT=\((.context_window.used_percentage // 0) | floor)
-CTX_SIZE=\(.context_window.context_window_size // 0)
 LINES_ADD=\(.cost.total_lines_added // 0)
 LINES_DEL=\(.cost.total_lines_removed // 0)
 CWD=\(.workspace.current_dir // "")
@@ -314,20 +313,18 @@ if git rev-parse --git-dir > /dev/null 2>&1; then
   fi
 fi
 
-# === Context size label ===
-if [ "$CTX_SIZE" -ge 1000000 ]; then CTX_LABEL="1M"
-elif [ "$CTX_SIZE" -ge 200000 ]; then CTX_LABEL="200K"
-else CTX_LABEL="$(( CTX_SIZE / 1000 ))K"
-fi
-
 # === Context colour ===
-# The percentage alone turns yellow at half the window — 500K on a 1M window,
-# long after every turn has started re-reading more context than a fresh session
-# would carry. So the absolute size counts as well: 300K is where handing off to
-# a new session starts to pay, 500K where it clearly does. The more severe of
-# the two rules wins. ↻ marks the absolute rule only: on a small window a high
-# percentage means compaction is near, not that the session has grown too long.
-CTX_USED=$(( CTX_PCT * CTX_SIZE / 100 ))
+# Since Claude Code 2.1.336 used_percentage counts against the auto-compact
+# window, like /context, not against context_window_size: it says how close
+# compaction is. The auto-compact window is not in the payload, and on most 1M
+# models it defaults to about 400K, so percentage × window overstates the size
+# (measured: 142K tokens read as 35% of 1M). The size comes from
+# total_input_tokens, as the changelog advises.
+# Both count: 50% / 80% means compaction is near; 300K is where handing off to a
+# new session starts to pay, 500K where it clearly does. The more severe of the
+# two rules wins. ↻ marks the absolute rule only.
+CTX_USED=$TOTAL_IN
+if [ "$CTX_USED" -ge 1000 ]; then CTX_TOK="$(( CTX_USED / 1000 ))K"; else CTX_TOK="$CTX_USED"; fi
 CTX_SEVERITY=0; CTX_MARK=""
 [ "$CTX_PCT" -ge 50 ] && CTX_SEVERITY=1
 [ "$CTX_PCT" -ge 80 ] && CTX_SEVERITY=2
@@ -558,8 +555,9 @@ build_l1() {
   # standard rate ("a 900k-token request is billed at the same per-token rate as
   # a 9k-token request"). It marks the long-context mode — what /usage attributes
   # as the `long_context` behaviour when explaining where plan usage went. A mode
-  # indicator, not an alarm, and coloured as one. The percentage cannot reveal it
-  # on a 1M window: 220k reads as 22%.
+  # indicator, not an alarm, and coloured as one. The percentage cannot reveal it,
+  # counting against the auto-compact window, and the token count beside it is
+  # the first thing the ladder drops.
   if [ "$EXCEEDS_200K" = "true" ]; then
     if [ $level -ge 6 ]; then
       L="${L} ${YLW}!${RST}"
@@ -570,7 +568,7 @@ build_l1() {
 
   [ -n "$loc" ] && L="${L} ${loc}"
   if [ $ctx_verbose -eq 1 ]; then
-    L="${L} │ Ctx: ${CTX_SEG} $(bar "$CTX_PCT")/${CTX_LABEL}"
+    L="${L} │ Ctx: ${CTX_SEG} $(bar "$CTX_PCT") ${CTX_TOK}"
   else
     L="${L} │ ${CTX_SEG}$(bar "$CTX_PCT")"
   fi
@@ -1021,6 +1019,8 @@ L2=$(clamp_line "$L2" "$BUDGET")
 build_l3() {
   local level=$1
   local L=""
+  # skipped: in: repeats Ctx's token count (total_input_tokens is the current
+  # context, not the session's cumulative input), add when line 3 needs the room.
   if [ $level -lt 4 ]; then
     L="${DIM}in:${RST}${CYN}$(fmt_tok "$TOTAL_IN")${RST} ${DIM}out:${RST}${MAG}$(fmt_tok "$TOTAL_OUT")${RST}"
   fi

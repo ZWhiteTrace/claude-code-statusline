@@ -3,9 +3,9 @@
 Fast, informative statusline for [Claude Code](https://docs.claude.com/en/docs/claude-code) — **~20x faster than common implementations**, with graceful fallback and built-in debug mode. Ships a matching subagent status line.
 
 ```
-[Opus 5 (1M)·xhigh] 200k+ my-project:main │ Ctx: 59% ██░░░/1M
+[Opus 5 (1M)·xhigh] 200k+ my-project:main │ Ctx: 55% ██░░░ 220K
 5h: 23% ⟳1h29m │ 7d: 41% ⟳3d15h │ $0.20
-in:594.9K out:1.4K │ Cache: 96% 1h⟳42m │ cold:219.9K │ API 3%
+in:220.1K out:1.4K │ Cache: 96% 1h⟳42m │ cold:219.9K │ API 3%
 Session: 2h28m │ +1714/-332 │ 1M ↑2 │ v2.1.278
 ```
 
@@ -74,13 +74,13 @@ Benchmarked on macOS 15 (Darwin 24.5.0), bash 3.2, jq 1.7.
 ## Example output (annotated)
 
 ```
-[Opus 5 (1M)·xhigh] 200k+ my-project:main │ Ctx: 59% ██░░░/1M
-│  Model + effort      │ long ctx │ Repo:Branch │ Context window usage + bar + size
+[Opus 5 (1M)·xhigh] 200k+ my-project:main │ Ctx: 55% ██░░░ 220K
+│  Model + effort      │ long ctx │ Repo:Branch │ Share of the auto-compact window + bar + tokens
 
 5h: 23% ⟳1h29m │ 7d: 41% ⟳3d15h │ $0.20
 │ 5-hour window + reset │ 7-day window + reset │ Session cost (list price, not your bill on a plan)
 
-in:594.9K out:1.4K │ Cache: 96% 1h⟳42m │ cold:219.9K │ API 3%
+in:220.1K out:1.4K │ Cache: 96% 1h⟳42m │ cold:219.9K │ API 3%
 │ Session in/out     │ Hit rate, TTL, time to expiry │ Tokens rewritten if it goes cold │ % of session waiting on API
 
 Session: 2h28m │ +1714/-332 │ 1M ↑2 │ v2.1.278
@@ -95,7 +95,7 @@ Conditional fields appear only when they say something:
 | `200k+` | the last response exceeded 200k tokens — the long-context mode `/usage` attributes separately. **Not** a pricing tier: 4.6+ bill the whole 1M window at standard rates |
 | `⚡` | fast mode is on — **doubles the per-token price** on Opus 5 / 4.8 |
 | `·nothink` | extended thinking has been turned off |
-| `Ctx: 35%↻` yellow / red | the context is past 300K / 500K tokens, whatever share of the window that is — every turn re-reads all of it, so this is the point where finishing the task at hand and continuing in a fresh session costs less than staying. Without `↻`, yellow / red is the plain share of the window (50% / 80%): compaction is getting close |
+| `Ctx: 75%↻` yellow / red | the context is past 300K / 500K tokens (the count after the bar) — every turn re-reads all of it, so this is the point where finishing the task at hand and continuing in a fresh session costs less than staying. Without `↻`, yellow / red is the percentage at 50% / 80%: since Claude Code 2.1.336 it counts against the auto-compact window, like `/context` (about 400K by default on 1M models), so compaction is getting close |
 | `COLD` / red `5m` | the cache has expired / its TTL dropped to 5 minutes, which means usage credits are in play |
 | `miss:2(tools)` | cache misses, with the diagnosed cause (`tools`, `sysprompt`, `ttl5m`, `server`) |
 | `spend: 88%` | behind a Claude apps gateway with a spend limit |
@@ -198,7 +198,7 @@ Line 2 is a second ruler exactly `BUDGET` wide, ending in `]`. If you can see th
 
 | Line | Order (least-to-most lossy) |
 |---|---|
-| L1 (identity) | Strip `Ctx: ` label → branch truncate 24→16 and repo 32→20 → abbreviate effort (`xhigh`→`X`) → compact model (`Opus 5 (1M)` → `O5·1M`) → drop repo → shrink `200k+` to `!` |
+| L1 (identity) | Strip `Ctx: ` label and token count → branch truncate 24→16 and repo 32→20 → abbreviate effort (`xhigh`→`X`) → compact model (`Opus 5 (1M)` → `O5·1M`) → drop repo → shrink `200k+` to `!` |
 | L2 (resources) | Drop agy's reset countdowns → drop agy's usage → drop reset countdowns and the Codex reset count → drop 7d, spend and credits (5h, per-model limits and Codex stay, so a plan that reports only 7d never loses its last window) → drop Codex → cost only. `usage✗` is kept on every rung, and a `→reset` hint stays with its window |
 | L3 (usage) | Drop API wait % → drop `cold:` → drop cache expiry and miss detail → drop in/out tokens |
 | L4 (session) | Drop version → drop session duration → drop agent → drop worktree (git stats, lines `+/-`, unpushed count and PR state always kept) |
